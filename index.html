@@ -207,6 +207,38 @@
     color: var(--ink);
   }
   .btn-primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+  .field-hint { font-size: 12px; color: var(--muted); }
+
+  /* ---- Attachments & viewer ---- */
+  .card-thumb {
+    width: 100%;
+    height: 120px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    cursor: pointer;
+    background: var(--bg);
+  }
+  .file-chip {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    padding: 8px 12px;
+    cursor: pointer;
+    max-width: 100%;
+  }
+  .file-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #viewerDialog { width: min(760px, calc(100vw - 24px)); }
+  .viewer-body { padding: 12px; background: var(--bg); }
+  .viewer-body img { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 8px; }
+  .viewer-body embed { width: 100%; height: 70vh; border: none; border-radius: 8px; }
 
   @media (max-width: 480px) {
     .brand p { display: none; }
@@ -285,11 +317,24 @@
         <input id="fExpiryDate" type="date">
       </div>
     </div>
+    <div class="field">
+      <label for="fFile">Photo or PDF of the credential</label>
+      <input id="fFile" type="file" accept="image/*,application/pdf">
+      <span class="field-hint" id="fileHint">Images are compressed automatically. PDFs up to 4&nbsp;MB.</span>
+    </div>
     <div class="form-actions">
       <button class="btn" type="button" id="cancelBtn">Cancel</button>
       <button class="btn btn-primary" type="submit">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="viewerDialog">
+  <div class="dialog-head">
+    <h2 id="viewerTitle">Attachment</h2>
+    <button class="dialog-close" type="button" id="viewerClose" aria-label="Close">&times;</button>
+  </div>
+  <div class="viewer-body" id="viewerBody"></div>
 </dialog>
 
 <script>
@@ -353,6 +398,69 @@ function formatDate(iso) {
   return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+const MAX_PDF_BYTES = 4 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 1400;
+
+function readAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Could not read the file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Could not open that image.'));
+    img.src = src;
+  });
+}
+
+// Returns {kind, name, data} or throws with a user-facing message.
+async function processFile(file) {
+  if (file.type === 'application/pdf') {
+    if (file.size > MAX_PDF_BYTES) {
+      throw new Error('That PDF is over 4 MB — browser storage is limited, so please use a smaller file.');
+    }
+    return { kind: 'pdf', name: file.name, data: await readAsDataURL(file) };
+  }
+  if (file.type.startsWith('image/')) {
+    const img = await loadImage(await readAsDataURL(file));
+    const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    return { kind: 'image', name: file.name, data: canvas.toDataURL('image/jpeg', 0.82) };
+  }
+  throw new Error('Only images and PDFs are supported.');
+}
+
+const viewerDialog = document.getElementById('viewerDialog');
+
+function openViewer(cred) {
+  document.getElementById('viewerTitle').textContent = cred.name;
+  const body = document.getElementById('viewerBody');
+  body.innerHTML = '';
+  if (cred.file.kind === 'image') {
+    const img = new Image();
+    img.src = cred.file.data;
+    img.alt = cred.name;
+    body.appendChild(img);
+  } else {
+    const embed = document.createElement('embed');
+    embed.src = cred.file.data;
+    embed.type = 'application/pdf';
+    body.appendChild(embed);
+  }
+  viewerDialog.showModal();
+}
+
+document.getElementById('viewerClose').addEventListener('click', () => viewerDialog.close());
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -377,6 +485,24 @@ function buildCard(cred) {
   meta.appendChild(el('span', null, `Issued: ${formatDate(cred.issueDate)}`));
   meta.appendChild(el('span', null, `Expires: ${formatDate(cred.expiryDate)}`));
   card.appendChild(meta);
+
+  if (cred.file) {
+    if (cred.file.kind === 'image') {
+      const thumb = new Image();
+      thumb.src = cred.file.data;
+      thumb.alt = `${cred.name} photo`;
+      thumb.className = 'card-thumb';
+      thumb.addEventListener('click', () => openViewer(cred));
+      card.appendChild(thumb);
+    } else {
+      const chip = el('button', 'file-chip');
+      chip.type = 'button';
+      chip.append('📄 ');
+      chip.appendChild(el('span', null, cred.file.name || 'View PDF'));
+      chip.addEventListener('click', () => openViewer(cred));
+      card.appendChild(chip);
+    }
+  }
 
   card.appendChild(el('span', `status-badge ${status}`, statusText(cred)));
 
@@ -404,8 +530,20 @@ document.getElementById('addBtn').addEventListener('click', () => {
 document.getElementById('cancelBtn').addEventListener('click', () => credDialog.close());
 document.getElementById('dialogClose').addEventListener('click', () => credDialog.close());
 
-credForm.addEventListener('submit', (e) => {
+credForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+
+  let file = null;
+  const picked = document.getElementById('fFile').files[0];
+  if (picked) {
+    try {
+      file = await processFile(picked);
+    } catch (err) {
+      alert(err.message);
+      return;
+    }
+  }
+
   credentials.push({
     id: crypto.randomUUID(),
     name: document.getElementById('fName').value.trim(),
@@ -413,6 +551,7 @@ credForm.addEventListener('submit', (e) => {
     issuer: document.getElementById('fIssuer').value.trim(),
     issueDate: document.getElementById('fIssueDate').value,
     expiryDate: document.getElementById('fExpiryDate').value,
+    file,
   });
   saveCredentials();
   render();
