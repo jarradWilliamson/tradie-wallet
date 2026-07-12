@@ -141,6 +141,21 @@
   .card-meta { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
   .card-meta span strong { color: var(--ink); font-weight: 600; }
 
+  /* ---- Status states ---- */
+  .card.valid { border-left-color: var(--green); }
+  .card.expiring { border-left-color: var(--amber); }
+  .card.expired { border-left-color: var(--red); }
+  .status-badge {
+    align-self: flex-start;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 10px;
+  }
+  .status-badge.valid { background: var(--green-bg); color: var(--green); }
+  .status-badge.expiring { background: var(--amber-bg); color: var(--amber); }
+  .status-badge.expired { background: var(--red-bg); color: var(--red); }
+
   /* ---- Dialog / form ---- */
   dialog {
     border: none;
@@ -305,6 +320,34 @@ function saveCredentials() {
   }
 }
 
+const MS_PER_DAY = 86400000;
+const WARN_DAYS = 90;
+
+function daysUntilExpiry(cred) {
+  if (!cred.expiryDate) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const expiry = new Date(cred.expiryDate + 'T00:00:00');
+  return Math.round((expiry - today) / MS_PER_DAY);
+}
+
+function statusOf(cred) {
+  const days = daysUntilExpiry(cred);
+  if (days === null) return 'valid';
+  if (days < 0) return 'expired';
+  if (days <= WARN_DAYS) return 'expiring';
+  return 'valid';
+}
+
+function statusText(cred) {
+  const days = daysUntilExpiry(cred);
+  if (days === null) return 'Valid — no expiry';
+  if (days < 0) return `Expired ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} ago`;
+  if (days === 0) return 'Expires today';
+  if (days <= WARN_DAYS) return `Expires in ${days} day${days === 1 ? '' : 's'}`;
+  return 'Valid';
+}
+
 function formatDate(iso) {
   if (!iso) return '—';
   return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -318,7 +361,8 @@ function el(tag, className, text) {
 }
 
 function buildCard(cred) {
-  const card = el('article', 'card');
+  const status = statusOf(cred);
+  const card = el('article', `card ${status}`);
 
   const head = el('div', 'card-head');
   head.appendChild(el('h3', null, cred.name));
@@ -334,6 +378,8 @@ function buildCard(cred) {
   meta.appendChild(el('span', null, `Expires: ${formatDate(cred.expiryDate)}`));
   card.appendChild(meta);
 
+  card.appendChild(el('span', `status-badge ${status}`, statusText(cred)));
+
   return card;
 }
 
@@ -345,6 +391,10 @@ function render() {
   for (const cred of sorted) grid.appendChild(buildCard(cred));
   emptyState.style.display = credentials.length ? 'none' : 'block';
   document.getElementById('statTotal').textContent = credentials.length;
+  document.getElementById('statExpiring').textContent =
+    credentials.filter((c) => statusOf(c) === 'expiring').length;
+  document.getElementById('statExpired').textContent =
+    credentials.filter((c) => statusOf(c) === 'expired').length;
 }
 
 document.getElementById('addBtn').addEventListener('click', () => {
