@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tradie Wallet</title>
+<style>
+  :root {
+    --bg: #f2f4f7;
+    --card: #ffffff;
+    --ink: #1a2332;
+    --muted: #5b6472;
+    --line: #e3e7ee;
+    --navy: #16233b;
+    --accent: #ffcc00;
+    --green: #1d9a4e;
+    --green-bg: #e7f6ec;
+    --amber: #c77700;
+    --amber-bg: #fdf1dc;
+    --red: #d1373a;
+    --red-bg: #fbe7e7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+  }
+
+  /* ---- Header ---- */
+  .topbar {
+    background: var(--navy);
+    color: #fff;
+    border-bottom: 4px solid var(--accent);
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    background: var(--accent);
+    color: var(--navy);
+    font-weight: 800;
+    border-radius: 8px;
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    font-size: 15px;
+    flex-shrink: 0;
+  }
+  .brand h1 { font-size: 18px; margin: 0; line-height: 1.2; }
+  .brand p { margin: 0; font-size: 12px; color: #b9c2d4; }
+  .btn-add {
+    background: var(--accent);
+    color: var(--navy);
+    border: none;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 15px;
+    padding: 10px 16px;
+    cursor: pointer;
+  }
+  .btn-add:hover { filter: brightness(1.05); }
+
+  /* ---- Summary bar ---- */
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    max-width: 1100px;
+    margin: 16px auto 0;
+    padding: 0 16px;
+  }
+  .tile {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tile-num { font-size: 26px; font-weight: 800; }
+  .tile-num.amber { color: var(--amber); }
+  .tile-num.red { color: var(--red); }
+  .tile-label { font-size: 12px; color: var(--muted); }
+
+  /* ---- Grid ---- */
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 14px;
+  }
+  .empty {
+    text-align: center;
+    color: var(--muted);
+    background: var(--card);
+    border: 1px dashed var(--line);
+    border-radius: 12px;
+    padding: 48px 20px;
+    font-size: 15px;
+  }
+  .empty strong { display: block; font-size: 17px; color: var(--ink); margin-bottom: 6px; }
+
+  @media (max-width: 480px) {
+    .brand p { display: none; }
+    .tile-num { font-size: 20px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">TW</span>
+    <div>
+      <h1>Tradie Wallet</h1>
+      <p>Licences, tickets &amp; certs in your pocket</p>
+    </div>
+  </div>
+  <button class="btn-add" id="addBtn" type="button">+ Add credential</button>
+</header>
+
+<section class="summary">
+  <div class="tile">
+    <span class="tile-num" id="statTotal">0</span>
+    <span class="tile-label">Total credentials</span>
+  </div>
+  <div class="tile">
+    <span class="tile-num amber" id="statExpiring">0</span>
+    <span class="tile-label">Expiring within 90 days</span>
+  </div>
+  <div class="tile">
+    <span class="tile-num red" id="statExpired">0</span>
+    <span class="tile-label">Expired</span>
+  </div>
+</section>
+
+<main>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty">
+    <strong>No credentials yet</strong>
+    Tap “+ Add credential” to store your first licence, ticket or cert.
+  </div>
+</main>
+
+<script>
+</script>
+</body>
+</html>
