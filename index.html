@@ -155,6 +155,25 @@
   .status-badge.valid { background: var(--green-bg); color: var(--green); }
   .status-badge.expiring { background: var(--amber-bg); color: var(--amber); }
   .status-badge.expired { background: var(--red-bg); color: var(--red); }
+  .card-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-top: auto;
+  }
+  .card-actions { display: flex; gap: 6px; }
+  .icon-btn {
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .icon-btn:hover { background: var(--bg); color: var(--ink); }
+  .icon-btn.danger:hover { background: var(--red-bg); color: var(--red); border-color: var(--red); }
 
   /* ---- Dialog / form ---- */
   dialog {
@@ -504,7 +523,24 @@ function buildCard(cred) {
     }
   }
 
-  card.appendChild(el('span', `status-badge ${status}`, statusText(cred)));
+  const foot = el('div', 'card-foot');
+  foot.appendChild(el('span', `status-badge ${status}`, statusText(cred)));
+
+  const actions = el('div', 'card-actions');
+  const editBtn = el('button', 'icon-btn', 'Edit');
+  editBtn.type = 'button';
+  editBtn.addEventListener('click', () => openForm(cred));
+  const deleteBtn = el('button', 'icon-btn danger', 'Delete');
+  deleteBtn.type = 'button';
+  deleteBtn.addEventListener('click', () => {
+    if (!confirm(`Delete “${cred.name}”? This can’t be undone.`)) return;
+    credentials = credentials.filter((c) => c.id !== cred.id);
+    saveCredentials();
+    render();
+  });
+  actions.append(editBtn, deleteBtn);
+  foot.appendChild(actions);
+  card.appendChild(foot);
 
   return card;
 }
@@ -523,10 +559,26 @@ function render() {
     credentials.filter((c) => statusOf(c) === 'expired').length;
 }
 
-document.getElementById('addBtn').addEventListener('click', () => {
+let editingId = null;
+
+function openForm(cred) {
   credForm.reset();
+  editingId = cred ? cred.id : null;
+  document.getElementById('dialogTitle').textContent = cred ? 'Edit credential' : 'Add credential';
+  document.getElementById('fileHint').textContent = cred && cred.file
+    ? 'A file is already attached — choose a new one to replace it, or leave empty to keep it.'
+    : 'Images are compressed automatically. PDFs up to 4 MB.';
+  if (cred) {
+    document.getElementById('fName').value = cred.name;
+    document.getElementById('fType').value = cred.type;
+    document.getElementById('fIssuer').value = cred.issuer;
+    document.getElementById('fIssueDate').value = cred.issueDate;
+    document.getElementById('fExpiryDate').value = cred.expiryDate;
+  }
   credDialog.showModal();
-});
+}
+
+document.getElementById('addBtn').addEventListener('click', () => openForm());
 document.getElementById('cancelBtn').addEventListener('click', () => credDialog.close());
 document.getElementById('dialogClose').addEventListener('click', () => credDialog.close());
 
@@ -544,15 +596,21 @@ credForm.addEventListener('submit', async (e) => {
     }
   }
 
-  credentials.push({
-    id: crypto.randomUUID(),
+  const existing = editingId ? credentials.find((c) => c.id === editingId) : null;
+  const entry = {
+    id: existing ? existing.id : crypto.randomUUID(),
     name: document.getElementById('fName').value.trim(),
     type: document.getElementById('fType').value,
     issuer: document.getElementById('fIssuer').value.trim(),
     issueDate: document.getElementById('fIssueDate').value,
     expiryDate: document.getElementById('fExpiryDate').value,
-    file,
-  });
+    file: file || (existing ? existing.file : null),
+  };
+  if (existing) {
+    credentials[credentials.indexOf(existing)] = entry;
+  } else {
+    credentials.push(entry);
+  }
   saveCredentials();
   render();
   credDialog.close();
