@@ -112,6 +112,87 @@
   }
   .empty strong { display: block; font-size: 17px; color: var(--ink); margin-bottom: 6px; }
 
+  /* ---- Cards ---- */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-left: 6px solid var(--muted);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card-head { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+  .card h3 { margin: 0; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+  .type-pill {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    color: var(--muted);
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 3px 9px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .card-meta { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+  .card-meta span strong { color: var(--ink); font-weight: 600; }
+
+  /* ---- Dialog / form ---- */
+  dialog {
+    border: none;
+    border-radius: 14px;
+    padding: 0;
+    width: min(480px, calc(100vw - 32px));
+    max-height: 90vh;
+  }
+  dialog::backdrop { background: rgba(15, 23, 42, 0.55); }
+  .dialog-head {
+    background: var(--navy);
+    color: #fff;
+    padding: 14px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .dialog-head h2 { margin: 0; font-size: 16px; }
+  .dialog-close {
+    background: none;
+    border: none;
+    color: #b9c2d4;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 4px;
+  }
+  form { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 13px; font-weight: 600; }
+  .field input, .field select {
+    font: inherit;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #fff;
+    width: 100%;
+  }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .form-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
+  .btn {
+    font: inherit;
+    font-weight: 700;
+    border-radius: 8px;
+    padding: 10px 16px;
+    cursor: pointer;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+  }
+  .btn-primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+
   @media (max-width: 480px) {
     .brand p { display: none; }
     .tile-num { font-size: 20px; }
@@ -154,7 +235,141 @@
   </div>
 </main>
 
+<dialog id="credDialog">
+  <div class="dialog-head">
+    <h2 id="dialogTitle">Add credential</h2>
+    <button class="dialog-close" type="button" id="dialogClose" aria-label="Close">&times;</button>
+  </div>
+  <form id="credForm">
+    <div class="field">
+      <label for="fName">Name *</label>
+      <input id="fName" type="text" required placeholder="e.g. White Card, Electrical Licence" maxlength="80">
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="fType">Type *</label>
+        <select id="fType" required>
+          <option value="licence">Licence</option>
+          <option value="ticket">Ticket</option>
+          <option value="induction">Induction</option>
+          <option value="certificate">Certificate</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="fIssuer">Issuing body</label>
+        <input id="fIssuer" type="text" placeholder="e.g. SafeWork NSW" maxlength="80">
+      </div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="fIssueDate">Issue date</label>
+        <input id="fIssueDate" type="date">
+      </div>
+      <div class="field">
+        <label for="fExpiryDate">Expiry date</label>
+        <input id="fExpiryDate" type="date">
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn" type="button" id="cancelBtn">Cancel</button>
+      <button class="btn btn-primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
+const STORAGE_KEY = 'tradieWallet.credentials.v1';
+const TYPE_LABELS = { licence: 'Licence', ticket: 'Ticket', induction: 'Induction', certificate: 'Certificate' };
+
+const grid = document.getElementById('grid');
+const emptyState = document.getElementById('empty');
+const credDialog = document.getElementById('credDialog');
+const credForm = document.getElementById('credForm');
+
+let credentials = loadCredentials();
+
+function loadCredentials() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return Array.isArray(stored) ? stored : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCredentials() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(credentials));
+  } catch {
+    alert('Could not save — browser storage is full. Try removing a credential or attaching a smaller file.');
+  }
+}
+
+function formatDate(iso) {
+  if (!iso) return '—';
+  return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function buildCard(cred) {
+  const card = el('article', 'card');
+
+  const head = el('div', 'card-head');
+  head.appendChild(el('h3', null, cred.name));
+  head.appendChild(el('span', 'type-pill', TYPE_LABELS[cred.type] || cred.type));
+  card.appendChild(head);
+
+  const meta = el('div', 'card-meta');
+  const issuer = el('span');
+  issuer.append('Issued by ');
+  issuer.appendChild(el('strong', null, cred.issuer || '—'));
+  meta.appendChild(issuer);
+  meta.appendChild(el('span', null, `Issued: ${formatDate(cred.issueDate)}`));
+  meta.appendChild(el('span', null, `Expires: ${formatDate(cred.expiryDate)}`));
+  card.appendChild(meta);
+
+  return card;
+}
+
+function render() {
+  grid.innerHTML = '';
+  const sorted = [...credentials].sort((a, b) =>
+    (a.expiryDate || '9999-12-31').localeCompare(b.expiryDate || '9999-12-31')
+  );
+  for (const cred of sorted) grid.appendChild(buildCard(cred));
+  emptyState.style.display = credentials.length ? 'none' : 'block';
+  document.getElementById('statTotal').textContent = credentials.length;
+}
+
+document.getElementById('addBtn').addEventListener('click', () => {
+  credForm.reset();
+  credDialog.showModal();
+});
+document.getElementById('cancelBtn').addEventListener('click', () => credDialog.close());
+document.getElementById('dialogClose').addEventListener('click', () => credDialog.close());
+
+credForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  credentials.push({
+    id: crypto.randomUUID(),
+    name: document.getElementById('fName').value.trim(),
+    type: document.getElementById('fType').value,
+    issuer: document.getElementById('fIssuer').value.trim(),
+    issueDate: document.getElementById('fIssueDate').value,
+    expiryDate: document.getElementById('fExpiryDate').value,
+  });
+  saveCredentials();
+  render();
+  credDialog.close();
+});
+
+render();
 </script>
 </body>
 </html>
