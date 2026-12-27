@@ -28,12 +28,18 @@ const guessType = s => (TYPES.find(t => t[2].test(String(s).replace(/[_-]+/g, ' 
 /* storage */
 let dbp; const db = () => dbp ||= new Promise((y, n) => { const r = indexedDB.open('tradieWallet2', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => y(r.result); r.onerror = () => n(r.error); });
 const tx = async (m, f) => { const d = await db(); return new Promise((y, n) => { const t = d.transaction('kv', m), q = f(t.objectStore('kv')); t.oncomplete = () => y(q && q.result); t.onerror = t.onabort = () => n(t.error); }); };
-const get = k => tx('readonly', s => s.get(k)), put = (k, v) => tx('readwrite', s => s.put(v, k)), rm = k => tx('readwrite', s => s.delete(k));
+const get = k => tx('readonly', s => s.get(k)), put = (k, v) => tx('readwrite', s => s.put(v, k)), rm = k => tx('readwrite', s => { s.delete('th' + k); return s.delete(k); });
 let S = { me: { name: '', phone: '', email: '', role: '' }, tickets: [], backup: 0 }, filter = 'all', urls = {};
 const save = () => put('state', S);
 const putFile = async (blob, name) => { const id = 'f' + uid(); await put(id, { type: blob.type, name, buf: await blob.arrayBuffer() }); return id; }; // buffers, because some iPhones lose stored blobs
 const getBlob = async id => { const f = await get(id); return f && new Blob([f.buf], { type: f.type }); };
 const urlOf = async id => urls[id] ||= URL.createObjectURL(await getBlob(id));
+
+/* pictures of PDFs: page one is kept for the list, the rest are drawn when a ticket is opened */
+let pjs; const pdfjs = () => pjs ||= import('./pdfview.js').then(m => { m.GlobalWorkerOptions.workerSrc = new URL('pdfview.worker.js', location.href).href; return m; }).catch(e => { pjs = null; throw e; });
+async function pdfPages(id, width, max, each) { const f = await get(id); if (!f) return 0; const L = await pdfjs(), task = L.getDocument({ data: new Uint8Array(f.buf.slice(0)), isEvalSupported: false }), doc = await task.promise, n = Math.min(max, doc.numPages);
+  try { for (let i = 1; i <= n; i++) { const p = await doc.getPage(i), v = p.getViewport({ scale: 1 }), vp = p.getViewport({ scale: width / v.width }), c = canvas(Math.round(vp.width), Math.round(vp.height)); await p.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; await each(await new Promise(r => c.toBlob(r, 'image/jpeg', .85)), i, doc.numPages); c.width = c.height = 0; } } finally { task.destroy(); } return n; }
+const thumbs = {}; const thumb = id => thumbs[id] ||= (async () => { const k = 'th' + id, h = await get(k); if (h) return h.none ? '' : URL.createObjectURL(new Blob([h.buf], { type: 'image/jpeg' })); let u = ''; try { await pdfPages(id, 500, 1, async b => { await put(k, { buf: await b.arrayBuffer() }); u = URL.createObjectURL(b); }); } catch (e) { if (e && e.name === 'PasswordException') await put(k, { none: 1 }); else delete thumbs[id]; } return u; })();
 
 /* dates */
 const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }, day = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -49,13 +55,17 @@ async function home() {
   $('sum').textContent = all.length ? `${all.length} ticket${all.length === 1 ? '' : 's'}${gone ? `, ${gone} expired` : ''}${soon ? `, ${soon} expiring in the next 90 days` : ''}${gone || soon ? '' : ', nothing running out in the next 90 days'}.` : 'Your tickets, ready to send.';
   $('none').hidden = !!all.length; $('filt').hidden = !all.length; $('bPack').disabled = !all.length;
   $('list').innerHTML = l.map(t => { const [c, w] = stat(t), f = t.files[0]; return `<li><button data-id="${t.id}"><span class="th" data-t="${f ? f.id : ''}">${!f ? 'No file' : f.kind === 'pdf' ? 'PDF' : ''}</span><span><b>${esc(t.name)}</b><span class="st ${c}">${w}</span>${t.files.some(f => f.raw) ? '<br><span class="m">Photo needs tidying</span>' : ''}</span></button></li>`; }).join('') || (all.length ? '<li class="m">Nothing here.</li>' : '');
-  for (const t of l) { const f = t.files[0]; if (f && f.kind === 'image') { const u = await urlOf(f.id).catch(() => ''), e = document.querySelector(`[data-t="${f.id}"]`); if (e && u) e.innerHTML = `<img src="${u}" alt="">`; } }
+  for (const t of l) { const f = t.files[0]; if (f) { const u = await (f.kind === 'pdf' ? thumb(f.id) : urlOf(f.id)).catch(() => ''), e = document.querySelector(`[data-t="${f.id}"]`); if (e && u) e.innerHTML = `<img src="${u}" alt="">`; } }
   tip(all);
 }
+let note = '';
 function tip(all) {
   const T = $('tip'), old = !S.backup || Date.now() - S.backup > 30 * 864e5; let h = '';
-  if (S.sample) h = '<p><b>These are sample tickets.</b> Have a play, then clear them and add your own.</p><div class="row"><button data-act="clear">Clear the samples</button></div>';
+  const raws = all.filter(t => t.files.some(f => f.raw));
+  if (note) h = `<p><b class="ok">${esc(note)}</b>${raws.length ? ` ${raws.length} of them ${raws.length > 1 ? 'have' : 'has'} an old photo worth taking again.` : ''}</p><div class="row"><button data-act="ok">OK</button></div>`;
+  else if (S.sample) h = '<p><b>These are sample tickets.</b> Have a play, then clear them and add your own.</p><div class="row"><button data-act="clear">Clear the samples</button></div>';
   else if (all.length && !S.me.name) h = '<p><b>Add your name</b> so your files get labelled properly.</p><div class="row"><button data-act="me">Add my name</button></div>';
+  else if (raws.length) h = `<p><b>${raws.length} old photo${raws.length > 1 ? 's' : ''} to redo.</b> Grab the cards and do them one at a time.</p><div class="row"><button data-act="next">Do the next one: ${esc(raws[0].name)}</button></div>`;
   else if (all.length > 2 && old) h = '<p><b>Keep a backup.</b> Your tickets are only saved on this device.</p><div class="row"><button data-act="backup">Save a backup</button></div>';
   T.innerHTML = h; T.hidden = !h;
 }
@@ -66,16 +76,22 @@ let onBody = null, dirty = null; const act = f => onBody = f;
 /* a saved ticket: view only. Changing anything goes through Edit */
 async function view(t, note) {
   const [c, w] = stat(t), im = t.files.filter(f => f.kind === 'image'), side = f => f.shape === 'page' ? 'Page' : im.filter(x => x.shape !== 'page').indexOf(f) % 2 ? 'Back' : 'Front', D = [['Number', t.num], ['Issued by', t.issuer], ['Issued', nice(t.issue)], ['Expires', nice(t.expiry)]].filter(x => x[1]);
-  open(t.name, `${note ? `<p class="ok"><b>${note}</b></p>` : ''}<p class="st ${c}" style="font-size:18px">${w}</p>${im.map(f => `<button class="pic" data-a="big" data-f="${f.id}"><img data-v="${f.id}" alt="${side(f)} of ${esc(t.name)}"><span>${side(f)}. Tap for full screen.</span></button>`).join('')}
-  ${t.files.filter(f => f.kind === 'pdf').map(f => `<div class="note" style="display:flex;justify-content:space-between;align-items:center;gap:12px"><b style="overflow-wrap:anywhere">${esc(f.name)}</b><span id="o${f.id}"></span></div>`).join('')}${t.files.length ? '' : '<p class="bad">No photo or PDF yet. Tap Edit to add one.</p>'}
+  open(t.name, `${note ? `<p class="ok"><b>${note}</b></p>` : ''}<p class="st ${c}" style="font-size:18px">${w}</p>${im.some(f => f.raw) ? '<div class="note"><p id="rw"><b>This is an old photo.</b> Take it again with the camera frame and it\'ll come up much better.</p><button class="go big" data-a="again">Take it again</button><button class="big" data-a="tidy1" id="t1">Tidy up this one instead</button></div>' : ''}${im.map(f => `<button class="pic" data-a="big" data-f="${f.id}"><img data-v="${f.id}" alt="${side(f)} of ${esc(t.name)}"><span>${side(f)}. Tap for full screen.</span></button>`).join('')}
+  ${t.files.filter(f => f.kind === 'pdf').map(f => `<div id="p${f.id}"><p class="m">Drawing the certificate…</p></div>`).join('')}${t.files.length ? '' : '<p class="bad">No photo or PDF yet. Tap Edit to add one.</p>'}
   ${D.length ? `<dl>${D.map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl>` : ''}${t.files.length ? '<div class="row"><button class="go" data-a="send">Send this one</button></div><p id="vm" class="m" aria-live="polite"></p>' : ''}`);
   $('dE').hidden = false; $('dE').onclick = () => edit(t);
-  act(async b => { if (b.dataset.a === 'big') full(await urlOf(b.dataset.f));
+  act(async b => { const a = b.dataset.a; if (a === 'big') full(b.querySelector('img').src);
+    if (a === 'again') { ed = structuredClone(t); fresh = []; const old = ed.files.filter(f => f.raw), n = ed.files.length; ed.files = ed.files.filter(f => !f.raw); const k = ed.files.length, m = await shoot(); if (ed.files.length > k) { await commit(t); view(ed, 'Saved. The old photo has been replaced.'); } else { fresh = []; if (m) $('rw').textContent = m; } return; }
+    if (a === 'tidy1') { ed = structuredClone(t); const f = ed.files.find(f => f.raw), r = await tidy(await getBlob(f.id)); if (!r) return; Object.assign(f, { id: await putFile(r.blob, f.name), shape: r.shape, raw: false }); await commit(t); view(ed, 'Saved.'); return; }
     if (b.dataset.a === 'send') { b.disabled = true; try { const r = await build([t], { one: false }); if (canShare(r.files)) await navigator.share({ files: asFiles(r.files) }); else for (const f of r.files) $('vm').textContent = await give(f); } catch (e) { if (e.name !== 'AbortError') $('vm').textContent = 'That didn\'t work. Try Send a pack instead.'; } b.disabled = false; } });
-  for (const f of t.files) { const u = await urlOf(f.id).catch(() => ''); if (!u) continue; const e = document.querySelector(`[data-v="${f.id}"]`), o = $('o' + f.id); if (e) e.src = u; if (o && !inClaude()) o.innerHTML = `<a class="btn" target="_blank" rel="noopener" href="${u}">Open</a>`; }
+  for (const f of t.files) { if (f.kind === 'image') { const u = await urlOf(f.id).catch(() => ''), e = document.querySelector(`[data-v="${f.id}"]`); if (e && u) { e.src = u; if (f.raw) { await e.decode().catch(() => { }); if (e.naturalHeight > e.naturalWidth * 1.9 && $('t1')) { $('rw').innerHTML = '<b>The front and back are joined in one old photo.</b> Take it again and the app will do each side properly.'; $('t1').hidden = true; } } } continue; }
+    const box = $('p' + f.id); let n = 0; try { await pdfPages(f.id, 1300, 12, async (b, i, all) => { if (!box.isConnected) throw 0; if (i === 1) box.innerHTML = ''; n = i; const e = document.createElement('button'); e.className = 'pic'; e.dataset.a = 'big'; e.innerHTML = `<img alt="Page ${i} of ${esc(t.name)}"><span>${all > 1 ? `Page ${i} of ${all}. ` : ''}Tap for full screen.</span>`; e.firstChild.src = URL.createObjectURL(b); box.append(e); }); } catch (e) { if (!n && box.isConnected) box.innerHTML = `<div class="note"><p><b>${esc(f.name)}</b></p><p>${e && e.name === 'PasswordException' ? 'This one needs a password to open, so it can\'t be shown here.' : 'This one can\'t be shown here.'} It\'ll still send fine.</p></div>`; } }
 }
 // full screen, turned sideways on an upright phone so a card fills the screen
 async function full(u) { const i = $('bigI'), fit = () => { const W = innerWidth, H = innerHeight, r = i.naturalWidth / i.naturalHeight, t = r > 1.1 && H > W, a = t ? H : W, b = (t ? W : H) - 16, w = Math.min(a - 24, b * r); i.style.width = w + 'px'; i.style.maxWidth = 'none'; i.style.transform = `translate(-50%,-50%)${t ? ' rotate(90deg)' : ''}`; }; i.src = u; try { await i.decode(); } catch { } $('big').showModal(); fit(); onresize = () => $('big').open && fit(); $('bigB').onclick = () => $('big').close(); }
+
+// save an edited copy over the original and clear out files it no longer uses
+async function commit(old) { const i = S.tickets.findIndex(x => x.id === ed.id); if (i < 0) S.tickets.push(ed); else S.tickets[i] = ed; await save(); for (const f of old ? old.files : []) if (!ed.files.some(x => x.id === f.id)) await rm(f.id); for (const id of fresh) if (!ed.files.some(x => x.id === id)) await rm(id); fresh = []; home(); }
 
 /* one ticket */
 let ed = null, fresh = [];
@@ -103,7 +119,7 @@ function edit(t) {
 }
 async function files() {
   const L = $('eF'); if (!L) return; L.innerHTML = ed.files.map((f, i) => `<li><span class="th" data-e="${f.id}">${f.kind === 'pdf' ? 'PDF' : ''}</span><div><b style="overflow-wrap:anywhere">${f.kind === 'pdf' ? esc(f.name) : f.shape === 'page' ? 'Page' : ed.files.filter(x => x.kind === 'image' && x.shape !== 'page').indexOf(f) % 2 ? 'Back' : 'Front'}</b>${f.locked ? '<p class="m" style="margin:2px 0">Password-locked, so it\'ll be sent as its own file.</p>' : ''}<div class="row">${f.kind === 'image' ? `<button data-a="tidy" data-i="${i}">Tidy photo</button>` : ''}${i ? `<button data-a="up" data-i="${i}">Move up</button>` : ''}<button class="del" data-a="frm" data-i="${i}">Remove</button></div></div></li>`).join('');
-  for (const f of ed.files) if (f.kind === 'image') { const u = await urlOf(f.id).catch(() => ''), e = L.querySelector(`[data-e="${f.id}"]`); if (e && u) e.innerHTML = `<img src="${u}" alt="">`; }
+  for (const f of ed.files) { const u = await (f.kind === 'pdf' ? thumb(f.id) : urlOf(f.id)).catch(() => ''), e = L.querySelector(`[data-e="${f.id}"]`); if (e && u) e.innerHTML = `<img src="${u}" alt="">`; }
 }
 const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 async function locked(buf) { try { await lib(); await PDFLib.PDFDocument.load(buf); return false; } catch (e) { return /encrypt/i.test(e.message || e) ? true : 'bad'; } }
@@ -129,11 +145,11 @@ function snap(side, shape) {
   });
 }
 async function shoot() {
-  const n = ed.files.filter(f => f.shape === 'card').length; let side = n % 2 ? 'back' : 'front', shape = n || !ed.files.length ? 'card' : 'page'; $('eC').textContent = '';
+  const n = ed.files.filter(f => f.shape === 'card').length; let side = n % 2 ? 'back' : 'front', shape = n || !ed.files.length ? 'card' : 'page', msg = ''; if ($('eC')) $('eC').textContent = '';
   for (;;) { const s = await snap(side, shape); if (!s || s === 'skip') break;
-    if (s.none) { $('eC').textContent = inClaude() ? 'The camera isn\'t available here. Use Choose a photo instead.' : s.none === 'NotAllowedError' ? 'The camera is blocked. Allow it for this app in your phone\'s settings, or use Choose a photo.' : 'Couldn\'t start the camera. Use Choose a photo instead.'; break; }
+    if (s.none) { msg = inClaude() ? 'The camera isn\'t available here. Use Choose a photo instead.' : s.none === 'NotAllowedError' ? 'The camera is blocked. Allow it for this app in your phone\'s settings, or use Choose a photo.' : 'Couldn\'t start the camera. Use Choose a photo instead.'; if ($('eC')) $('eC').textContent = msg; break; }
     const r = await tidy(null, s); if (!r) continue; const id = await putFile(r.blob, 'photo.jpg'); fresh.push(id); ed.files.push({ id, kind: 'image', name: 'photo.jpg', shape: r.shape }); files(); if (r.shape !== 'card' || side === 'back') break; side = 'back'; shape = 'card'; }
-  stopCam();
+  stopCam(); return msg;
 }
 
 /* photo tidying */
@@ -145,8 +161,8 @@ function tidy(blob, hint) {
   return new Promise(async done => {
     let c, Q, found, shape, flat, cl = true, blobOut = null; const D = $('scan'), end = v => { D.close(); done(v); };
     const live = hint && hint.canvas; $('sx').textContent = live ? 'Retake' : 'Cancel'; try { c = live ? hint.canvas : px(await bitmap(blob), 3000); } catch { open('That photo won\'t open', '<p>Try a JPG or PNG, or take a screenshot of it and add that.</p>'); return done(null); }
-    const find = () => { const sm = px(c, 480), q = Scan.detect(data(sm)), k = c.width / sm.width; found = !!q; Q = q ? q.map(p => [p[0] * k, p[1] * k]) : [[.1, .12], [.9, .12], [.9, .88], [.1, .88]].map(p => [p[0] * c.width, p[1] * c.height]); shape = Scan.guess(Q).shape; if (live) { found = near(Q, hint.quad); if (!found) Q = hint.quad.map(p => [...p]); } if (hint && hint.shape) shape = hint.shape;
-      $('sm').textContent = found ? 'Drag the yellow dots so they sit on the corners of the card.' : 'Couldn\'t find the card by itself. Drag the four yellow dots onto its corners, or retake it on something dark and plain.'; if (live && found) run(); else step(1); };
+    const find = () => { const sm = px(c, 480), q = Scan.detect(data(sm)), k = c.width / sm.width; found = !!q; Q = q ? q.map(p => [p[0] * k, p[1] * k]) : [[.1, .12], [.9, .12], [.9, .88], [.1, .88]].map(p => [p[0] * c.width, p[1] * c.height]); shape = Scan.guess(Q).shape; if (live) { found = near(Q, hint.quad); if (!found) Q = hint.quad.map(p => [...p]); } if (hint && hint.shape) shape = hint.shape; const joined = !live && c.height > c.width * 1.9;
+      $('sm').innerHTML = joined ? '<b>This looks like two photos joined together.</b> Only the part inside the yellow lines is kept, so you\'d lose the other side. Tap Cancel and take a new photo instead.' : found ? 'Drag the yellow dots so they sit on the corners of the card.' : 'Couldn\'t find the card by itself. Drag the four yellow dots onto its corners, or retake it on something dark and plain.'; if (live && found) run(); else step(1); };
     const V = $('cv'), g = V.getContext('2d'); let k = 1, hold = -1;
     const draw = () => { const w = V.clientWidth || 340, r = Math.min(2, devicePixelRatio || 1), h = Math.min(innerHeight * .6, w * c.height / c.width); k = h / c.height * r; V.width = c.width * k; V.height = h * r; V.style.width = V.width / r + 'px'; V.style.margin = 'auto'; V.style.height = h + 'px';
       g.drawImage(c, 0, 0, V.width, V.height); const P = Q.map(p => [p[0] * k, p[1] * k]); g.fillStyle = '#0a122099'; g.beginPath(); g.rect(0, 0, V.width, V.height); P.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.closePath(); g.fill('evenodd'); g.strokeStyle = '#ffcc00'; g.lineWidth = 3 * r; g.beginPath(); P.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.closePath(); g.stroke();
@@ -266,7 +282,7 @@ function setup() {
   <h3>Backup</h3><p>Your tickets are only on this device. Save a backup somewhere safe, like iCloud or Google Drive. It holds copies of your licences, so don't leave it lying around.</p><div class="row"><button data-a="bk">Save a backup</button><label class="btn">Load a backup<input class="hid" id="mI" type="file" accept=".json,application/json"></label></div><p id="mm" class="m" aria-live="polite"></p>
   <h3>Start again</h3><div class="row"><button class="del" data-a="wipe">Delete everything</button></div>`);
   const m = { mN: 'name', mR: 'role', mP: 'phone', mE: 'email' }; for (const k in m) { $(k).value = S.me[m[k]] || ''; $(k).oninput = () => { S.me[m[k]] = $(k).value; save(); }; }
-  $('mI').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) $('mm').textContent = await restore(f); };
+  $('mI').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; $('mm').textContent = 'Loading your tickets. This can take half a minute…'; $('mm').scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 50)); let m; try { m = await restore(f); } catch { m = 'That backup didn\'t load. Try it again.'; } if (/^(Loaded|Added)/.test(m)) { note = m; close(); scrollTo(0, 0); } else $('mm').textContent = m; };
   act(async b => { const a = b.dataset.a; if (a === 'bk') $('mm').textContent = await backup(); if (a === 'ics') $('mm').textContent = await ics();
     if (a === 'wipe') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Tap again to delete everything'; return; } await tx('readwrite', s => s.clear()); S = { me: { name: '', phone: '', email: '', role: '' }, tickets: [], backup: 0, v1: true }; await save(); close(); } });
 }
@@ -298,7 +314,7 @@ $('dx').onclick = leave; $('dlg').oncancel = e => { e.preventDefault(); leave();
 $('bSet').onclick = setup; $('bAdd').onclick = async () => { if (S.sample) { await clearSample(); await home(); } edit(); }; $('bBulk').onclick = $('bFind').onclick = async () => { if (S.sample) { await clearSample(); await home(); } bulk(); }; $('bPack').onclick = pack; $('bEx').onclick = samples; $('q').oninput = home;
 $('filt').onclick = e => { const b = e.target.closest('button'); if (!b) return; filter = b.dataset.f; document.querySelectorAll('#filt button').forEach(x => x.setAttribute('aria-pressed', x === b)); home(); };
 $('list').onclick = e => { const b = e.target.closest('button'); if (b) view(S.tickets.find(t => t.id === b.dataset.id)); };
-$('tip').onclick = async e => { const a = e.target.dataset.act; if (a === 'clear') { await clearSample(); home(); } if (a === 'me') setup(); if (a === 'backup') { const m = await backup(); if (m !== 'Backup saved.') $('tip').textContent = m; } };
+$('tip').onclick = async e => { const a = e.target.dataset.act; if (a === 'clear') { await clearSample(); home(); } if (a === 'me') setup(); if (a === 'ok') { note = ''; home(); } if (a === 'next') view(S.tickets.filter(t => t.files.some(f => f.raw)).sort((x, y) => (x.expiry || '9999').localeCompare(y.expiry || '9999'))[0]); if (a === 'backup') { const m = await backup(); if (m !== 'Backup saved.') $('tip').textContent = m; } };
 (async () => {
   try { S = { ...S, ...(await get('state') || {}) }; } catch { $('tip').hidden = false; $('tip').textContent = 'This browser won\'t let the wallet save anything. Private browsing does this. Open it in a normal window.'; }
   if (!S.v1) { try { const o = JSON.parse(localStorage.getItem('tradieWallet.credentials.v1') || '[]'); if (Array.isArray(o) && o.length) S.tickets.push(...await oldTickets(o)); S.v1 = true; await save(); } catch { } } // bring over tickets from the first version; the old copy is left alone
