@@ -73,10 +73,13 @@ const Scan = (() => {
     return { data: out, width: W, height: H };
   }
 
+  // mostly a strong colour, like a blue licence: whitening it like paper would wreck the colour
+  function tinted({ data: s }) { const v = []; for (let i = 0; i < s.length; i += 4 * 97) { const a = Math.max(s[i], s[i + 1], s[i + 2]); v.push(a < 30 ? 0 : (a - Math.min(s[i], s[i + 1], s[i + 2])) / a); } return med(v) > 0.42; }
+
   // Paper: divide out shadows so the page goes white. Cards: a gentle overall lift, so colours stay true.
   function clean(im, shape) {
     const { data: s, width: w, height: h } = im, o = new Uint8ClampedArray(s.length);
-    if (shape === 'page') {
+    if (shape === 'page' && !tinted(im)) {
       const T = 48, gw = Math.ceil(w / T) + 1, gh = Math.ceil(h / T) + 1, L = [0, 1, 2].map(() => new Float32Array(gw * gh));
       for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) for (let c = 0; c < 3; c++) { const v = []; for (let y = Math.max(0, gy * T - T); y < Math.min(h, gy * T + T); y += 6) for (let x = Math.max(0, gx * T - T); x < Math.min(w, gx * T + T); x += 6) v.push(s[(y * w + x) * 4 + c]); v.sort((a, b) => a - b); L[c][gy * gw + gx] = Math.max(70, v[Math.floor(v.length * 0.85)] || 255); }
       // big dark or coloured blocks (logos, photos) mustn't be treated as shadow, so pull each cell towards the page's own white
