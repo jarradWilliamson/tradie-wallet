@@ -59,32 +59,46 @@ function tip(all) {
   else if (all.length > 2 && old) h = '<p><b>Keep a backup.</b> Your tickets are only saved on this device.</p><div class="row"><button data-act="backup">Save a backup</button></div>';
   T.innerHTML = h; T.hidden = !h;
 }
-const open = (t, h) => { $('dt').textContent = t; $('body').innerHTML = h; if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; };
+const open = (t, h) => { $('dt').textContent = t; $('body').innerHTML = h; $('dE').hidden = true; dirty = null; $('dx').textContent = 'Close'; if (!$('dlg').open) $('dlg').showModal(); $('dt').focus({ preventScroll: true }); $('dlg').scrollTop = 0; };
 const close = () => { $('dlg').close(); home(); };
-let onBody = null; const act = f => onBody = f;
+let onBody = null, dirty = null; const act = f => onBody = f;
+
+/* a saved ticket: view only. Changing anything goes through Edit */
+async function view(t, note) {
+  const [c, w] = stat(t), im = t.files.filter(f => f.kind === 'image'), side = f => f.shape === 'page' ? 'Page' : im.filter(x => x.shape !== 'page').indexOf(f) % 2 ? 'Back' : 'Front', D = [['Number', t.num], ['Issued by', t.issuer], ['Issued', nice(t.issue)], ['Expires', nice(t.expiry)]].filter(x => x[1]);
+  open(t.name, `${note ? `<p class="ok"><b>${note}</b></p>` : ''}<p class="st ${c}" style="font-size:18px">${w}</p>${im.map(f => `<button class="pic" data-a="big" data-f="${f.id}"><img data-v="${f.id}" alt="${side(f)} of ${esc(t.name)}"><span>${side(f)}. Tap for full screen.</span></button>`).join('')}
+  ${t.files.filter(f => f.kind === 'pdf').map(f => `<div class="note" style="display:flex;justify-content:space-between;align-items:center;gap:12px"><b style="overflow-wrap:anywhere">${esc(f.name)}</b><span id="o${f.id}"></span></div>`).join('')}${t.files.length ? '' : '<p class="bad">No photo or PDF yet. Tap Edit to add one.</p>'}
+  ${D.length ? `<dl>${D.map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl>` : ''}${t.files.length ? '<div class="row"><button class="go" data-a="send">Send this one</button></div><p id="vm" class="m" aria-live="polite"></p>' : ''}`);
+  $('dE').hidden = false; $('dE').onclick = () => edit(t);
+  act(async b => { if (b.dataset.a === 'big') full(await urlOf(b.dataset.f));
+    if (b.dataset.a === 'send') { b.disabled = true; try { const r = await build([t], { one: false }); if (canShare(r.files)) await navigator.share({ files: asFiles(r.files) }); else for (const f of r.files) $('vm').textContent = await give(f); } catch (e) { if (e.name !== 'AbortError') $('vm').textContent = 'That didn\'t work. Try Send a pack instead.'; } b.disabled = false; } });
+  for (const f of t.files) { const u = await urlOf(f.id).catch(() => ''); if (!u) continue; const e = document.querySelector(`[data-v="${f.id}"]`), o = $('o' + f.id); if (e) e.src = u; if (o && !inClaude()) o.innerHTML = `<a class="btn" target="_blank" rel="noopener" href="${u}">Open</a>`; }
+}
+// full screen, turned sideways on an upright phone so a card fills the screen
+async function full(u) { const i = $('bigI'), fit = () => { const W = innerWidth, H = innerHeight, r = i.naturalWidth / i.naturalHeight, t = r > 1.1 && H > W, a = t ? H : W, b = (t ? W : H) - 16, w = Math.min(a - 24, b * r); i.style.width = w + 'px'; i.style.maxWidth = 'none'; i.style.transform = `translate(-50%,-50%)${t ? ' rotate(90deg)' : ''}`; }; i.src = u; try { await i.decode(); } catch { } $('big').showModal(); fit(); onresize = () => $('big').open && fit(); $('bigB').onclick = () => $('big').close(); }
 
 /* one ticket */
 let ed = null, fresh = [];
 function edit(t) {
   ed = structuredClone(t || { id: uid(), type: '', name: '', num: '', issuer: '', issue: '', expiry: '', files: [] }); fresh = []; const isNew = !t;
-  open(isNew ? 'Add a ticket' : 'Ticket', `<label>What is it?<select id="eT"><option value="">Choose one</option>${TYPES.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
-  <div style="margin-top:12px"><label>Name on the file<input id="eN" maxlength="60"></label></div>
-  <h3>Photos or PDF</h3><p class="m">If you've got the original PDF, use that. For a card, lay it on something <b>dark and plain</b>, fill the frame, and keep the light even. The app straightens it and puts it on a clean white page.</p>
-  <ul class="files" id="eF"></ul><div class="row"><label class="btn go">Add photo or PDF<input class="hid" id="eU" type="file" accept="image/*,application/pdf" multiple></label></div>
-  <div class="two"><label>Issued<input id="eI" type="date"></label><label>Expires<input id="eX" type="date"></label></div><p class="m" id="eH"></p>
+  open(isNew ? 'Add a ticket' : 'Edit ticket', `<label>What is it?<select id="eT"><option value="">Choose one</option>${TYPES.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
+  <div style="margin-top:12px"><label>Name on the file<input id="eN" maxlength="100"></label></div>
+  <h3>Photos or PDF</h3><p class="m">If you've got the original PDF, use that. For a card, lay it on something <b>dark and plain</b>, away from glare.</p>
+  <ul class="files" id="eF"></ul><div class="row"><button class="go" data-a="shoot">Take a photo</button><label class="btn">Choose a photo or PDF<input class="hid" id="eU" type="file" accept="image/*,application/pdf" multiple></label></div><p id="eC" class="warn" aria-live="polite"></p>
+  <div class="two dts"><label>Issued<input id="eI" type="date"></label><label>Expires<input id="eX" type="date"></label></div><p class="m" id="eH"></p>
   <div class="two"><label>Number<input id="eU2" maxlength="40"></label><label>Issued by<input id="eB" maxlength="60"></label></div>
   <div class="note"><p class="m" style="margin:0">Will be sent as</p><b id="eP" style="overflow-wrap:anywhere"></b></div>
-  <div class="row"><button class="go" data-a="save">Save</button>${isNew ? '' : '<button data-a="get">Save a copy</button><button class="del" data-a="del">Delete</button>'}</div>`);
+  <div class="row"><button class="go" data-a="save">Save</button>${isNew ? '' : '<button class="del" data-a="del">Delete</button>'}</div>`);
   const m = { eN: 'name', eI: 'issue', eX: 'expiry', eU2: 'num', eB: 'issuer' }, up = () => { $('eP').textContent = (base({ ...ed, name: ed.name || 'Ticket' }) || 'Ticket') + '.pdf'; $('eH').textContent = (TY[ed.type] || [])[3] ? TY[ed.type][3] + ' Go by the date on the certificate.' : ''; };
   for (const k in m) { $(k).value = ed[m[k]] || ''; $(k).oninput = () => { ed[m[k]] = $(k).value; up(); }; }
   $('eT').value = ed.type; $('eT').onchange = () => { const o = ed.type && TY[ed.type][1]; ed.type = $('eT').value; if (!ed.name || ed.name === o) { ed.name = ed.type && ed.type !== 'other' ? TY[ed.type][1] : ''; $('eN').value = ed.name; } up(); };
   $('eU').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; for (const f of fs) await addFile(f); files(); if (!ed.type && fs[0]) { const g = guessType(fs[0].name); if (g !== 'other') { $('eT').value = g; $('eT').onchange(); } } };
-  up(); files();
+  up(); files(); const first = JSON.stringify(ed); dirty = () => JSON.stringify(ed) !== first;
   act(async b => { const a = b.dataset.a;
-    if (a === 'save') { if (!ed.name) { ed.name = ed.type && ed.type !== 'other' ? TY[ed.type][1] : 'Ticket'; } if (!ed.type) ed.type = guessType(ed.name); const i = S.tickets.findIndex(x => x.id === ed.id), was = i < 0 ? [] : S.tickets[i].files.map(f => f.id); if (i < 0) S.tickets.push(ed); else S.tickets[i] = ed; await save(); for (const id of [...was, ...fresh]) if (!ed.files.some(f => f.id === id)) await rm(id); fresh = []; close(); }
+    if (a === 'save') { if (!ed.name) { ed.name = ed.type && ed.type !== 'other' ? TY[ed.type][1] : 'Ticket'; } if (!ed.type) ed.type = guessType(ed.name); const i = S.tickets.findIndex(x => x.id === ed.id), was = i < 0 ? [] : S.tickets[i].files.map(f => f.id); if (i < 0) S.tickets.push(ed); else S.tickets[i] = ed; await save(); for (const id of [...was, ...fresh]) if (!ed.files.some(f => f.id === id)) await rm(id); fresh = []; home(); view(ed, 'Saved.'); }
     if (a === 'del') { if (b.dataset.sure) { S.tickets = S.tickets.filter(x => x.id !== ed.id); await save(); for (const f of ed.files) await rm(f.id); close(); } else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; } }
-    if (a === 'get') { b.disabled = true; const r = await build([ed], { one: false }); b.disabled = false; for (const f of r.files) await give(f); }
-    const i = +b.dataset.i; if (a === 'frm') { ed.files.splice(i, 1); files(); } if (a === 'tidy') { const f = ed.files[i], r = await tidy(await getBlob(f.orig || f.id)); if (r) { const id = await putFile(r.blob, f.name); fresh.push(id); ed.files[i] = { ...f, id, shape: r.shape, raw: false }; files(); } }
+    if (a === 'shoot') await shoot();
+    const i = +b.dataset.i; if (a === 'frm') { ed.files.splice(i, 1); files(); } if (a === 'tidy') { const f = ed.files[i], r = await tidy(await getBlob(f.id), f.raw ? null : { shape: f.shape }); if (r) { const id = await putFile(r.blob, f.name); fresh.push(id); ed.files[i] = { ...f, id, shape: r.shape, raw: false }; files(); } }
     if (a === 'up' && i) { [ed.files[i - 1], ed.files[i]] = [ed.files[i], ed.files[i - 1]]; files(); } });
 }
 async function files() {
@@ -95,7 +109,31 @@ const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 async function locked(buf) { try { await lib(); await PDFLib.PDFDocument.load(buf); return false; } catch (e) { return /encrypt/i.test(e.message || e) ? true : 'bad'; } }
 async function addFile(f) {
   if (isPdf(f)) { const b = new Blob([f], { type: 'application/pdf' }), l = await locked(await f.arrayBuffer()), id = await putFile(b, f.name); fresh.push(id); ed.files.push({ id, kind: 'pdf', name: f.name, locked: !!l }); return; }
-  const r = await tidy(f); if (!r) return; const id = await putFile(r.blob, f.name); fresh.push(id); ed.files.push({ id, kind: 'image', name: f.name, shape: r.shape });
+  const r = await tidy(f, ed.files.some(x => x.shape === 'card') ? { shape: 'card' } : null); if (!r) return; const id = await putFile(r.blob, f.name); fresh.push(id); ed.files.push({ id, kind: 'image', name: f.name, shape: r.shape });
+}
+
+/* camera with a card-shaped frame */
+let stream = null; const stopCam = () => { stream && stream.getTracks().forEach(t => t.stop()); stream = null; $('cv2').srcObject = null; };
+document.addEventListener('visibilitychange', () => { if (document.hidden && $('cam').open) $('cX').click(); });
+const place = (vw, vh) => { const r = $('cs').getBoundingClientRect(), g = $('cg').getBoundingClientRect(), k = Math.max(r.width / vw, r.height / vh), ox = (r.width - vw * k) / 2, oy = (r.height - vh * k) / 2; return { x: (g.left - r.left - ox) / k, y: (g.top - r.top - oy) / k, w: g.width / k, h: g.height / k }; }; // frame on screen -> frame in the picture
+function grab(max) { const v = $('cv2'), G = place(v.videoWidth, v.videoHeight), p = Math.max(G.w, G.h) * .15, x = Math.max(0, G.x - p), y = Math.max(0, G.y - p), w = Math.min(v.videoWidth, G.x + G.w + p) - x, h = Math.min(v.videoHeight, G.y + G.h + p) - y, z = Math.min(1, max / Math.max(w, h)), c = canvas(Math.round(w * z), Math.round(h * z)); c.getContext('2d', { willReadFrequently: true }).drawImage(v, x, y, w, h, 0, 0, c.width, c.height); const a = (G.x - x) * z, b = (G.y - y) * z, r = a + G.w * z, d = b + G.h * z; return { canvas: c, quad: [[a, b], [r, b], [r, d], [a, d]] }; }
+const near = (q, g, tol = .13) => q && q.every((p, i) => Math.hypot(p[0] - g[i][0], p[1] - g[i][1]) < Math.hypot(g[1][0] - g[0][0], g[2][1] - g[1][1]) * tol);
+function snap(side, shape) {
+  return new Promise(async done => {
+    const D = $('cam'), g = $('cg'); let timer, over = false; const end = v => { if (over) return; over = true; clearInterval(timer); removeEventListener('resize', lay); D.close(); done(v); };
+    const lay = () => { const r = $('cs').getBoundingClientRect(), k = shape === 'card' ? 85.6 / 54 : 210 / 297, w = Math.min(r.width * .9, (r.height - 270) * k, 900); g.style.width = w + 'px'; g.style.height = w / k + 'px'; g.style.left = (r.width - w) / 2 + 'px'; g.style.top = Math.max(96, (r.height - w / k) / 2 - 20) + 'px'; $('cT').textContent = shape === 'page' ? 'Fit the page in the frame' : side === 'back' ? 'Now the back of the card' : 'Fit the front in the frame'; $('cP').textContent = shape === 'card' ? 'A4 page' : 'Card'; $('cP').hidden = side === 'back'; $('cK').hidden = side !== 'back'; };
+    $('cX').onclick = () => end(null); $('cK').onclick = () => end('skip'); $('cP').onclick = () => { shape = shape === 'card' ? 'page' : 'card'; lay(); }; D.oncancel = e => { e.preventDefault(); end(null); }; $('cM').textContent = 'Starting the camera…'; $('cS').disabled = true; g.className = ''; D.showModal(); lay(); addEventListener('resize', lay);
+    try { stream ||= await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } }); if (over) return stopCam(); const v = $('cv2'); v.srcObject = stream; await v.play(); if (!v.videoWidth) await new Promise(r => v.onloadedmetadata = r); } catch (e) { stopCam(); return end({ none: e.name }); }
+    $('cS').disabled = false; const tips = () => { const s = grab(420), q = Scan.detect(data(s.canvas)), ok = near(q, s.quad, .055), big = q && !ok && Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) > (s.quad[1][0] - s.quad[0][0]) * 1.06, small = q && !ok && Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) < (s.quad[1][0] - s.quad[0][0]) * .9; g.className = ok ? 'on' : ''; $('cM').textContent = ok ? 'That\'s it. Hold still and tap.' : big ? 'Move back a little.' : small ? 'Move a bit closer.' : 'Dark, plain background. Watch for glare.'; }; tips(); timer = setInterval(tips, 450);
+    $('cS').onclick = () => end({ ...grab(3000), shape });
+  });
+}
+async function shoot() {
+  const n = ed.files.filter(f => f.shape === 'card').length; let side = n % 2 ? 'back' : 'front', shape = n || !ed.files.length ? 'card' : 'page'; $('eC').textContent = '';
+  for (;;) { const s = await snap(side, shape); if (!s || s === 'skip') break;
+    if (s.none) { $('eC').textContent = inClaude() ? 'The camera isn\'t available here. Use Choose a photo instead.' : s.none === 'NotAllowedError' ? 'The camera is blocked. Allow it for this app in your phone\'s settings, or use Choose a photo.' : 'Couldn\'t start the camera. Use Choose a photo instead.'; break; }
+    const r = await tidy(null, s); if (!r) continue; const id = await putFile(r.blob, 'photo.jpg'); fresh.push(id); ed.files.push({ id, kind: 'image', name: 'photo.jpg', shape: r.shape }); files(); if (r.shape !== 'card' || side === 'back') break; side = 'back'; shape = 'card'; }
+  stopCam();
 }
 
 /* photo tidying */
@@ -103,30 +141,33 @@ const bitmap = async b => { const u = URL.createObjectURL(b), im = new Image(); 
 const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const px = (im, max) => { const z = Math.min(1, max / Math.max(im.width, im.height)), c = canvas(Math.round(im.width * z), Math.round(im.height * z)); c.getContext('2d', { willReadFrequently: true }).drawImage(im, 0, 0, c.width, c.height); return c; };
 const data = c => c.getContext('2d').getImageData(0, 0, c.width, c.height);
-function tidy(blob) {
+function tidy(blob, hint) {
   return new Promise(async done => {
     let c, Q, found, shape, flat, cl = true, blobOut = null; const D = $('scan'), end = v => { D.close(); done(v); };
-    try { c = px(await bitmap(blob), 3000); } catch { open('That photo won\'t open', '<p>Try a JPG or PNG, or take a screenshot of it and add that.</p>'); return done(null); }
-    const find = () => { const sm = px(c, 480), q = Scan.detect(data(sm)), k = c.width / sm.width; found = !!q; Q = q ? q.map(p => [p[0] * k, p[1] * k]) : [[.1, .12], [.9, .12], [.9, .88], [.1, .88]].map(p => [p[0] * c.width, p[1] * c.height]); shape = Scan.guess(Q).shape;
-      $('sm').textContent = found ? 'Found it. Drag a corner if it\'s not quite right.' : 'Couldn\'t find the edges. Drag the four corners onto the card, or retake it on something dark and plain.'; step(1); };
+    const live = hint && hint.canvas; $('sx').textContent = live ? 'Retake' : 'Cancel'; try { c = live ? hint.canvas : px(await bitmap(blob), 3000); } catch { open('That photo won\'t open', '<p>Try a JPG or PNG, or take a screenshot of it and add that.</p>'); return done(null); }
+    const find = () => { const sm = px(c, 480), q = Scan.detect(data(sm)), k = c.width / sm.width; found = !!q; Q = q ? q.map(p => [p[0] * k, p[1] * k]) : [[.1, .12], [.9, .12], [.9, .88], [.1, .88]].map(p => [p[0] * c.width, p[1] * c.height]); shape = Scan.guess(Q).shape; if (live) { found = near(Q, hint.quad); if (!found) Q = hint.quad.map(p => [...p]); } if (hint && hint.shape) shape = hint.shape;
+      $('sm').textContent = found ? 'Drag the yellow dots so they sit on the corners of the card.' : 'Couldn\'t find the card by itself. Drag the four yellow dots onto its corners, or retake it on something dark and plain.'; if (live && found) run(); else step(1); };
     const V = $('cv'), g = V.getContext('2d'); let k = 1, hold = -1;
     const draw = () => { const w = V.clientWidth || 340, r = Math.min(2, devicePixelRatio || 1), h = Math.min(innerHeight * .6, w * c.height / c.width); k = h / c.height * r; V.width = c.width * k; V.height = h * r; V.style.width = V.width / r + 'px'; V.style.margin = 'auto'; V.style.height = h + 'px';
       g.drawImage(c, 0, 0, V.width, V.height); const P = Q.map(p => [p[0] * k, p[1] * k]); g.fillStyle = '#0a122099'; g.beginPath(); g.rect(0, 0, V.width, V.height); P.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.closePath(); g.fill('evenodd'); g.strokeStyle = '#ffcc00'; g.lineWidth = 3 * r; g.beginPath(); P.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.closePath(); g.stroke();
       P.forEach(p => { g.beginPath(); g.arc(p[0], p[1], 11 * r, 0, 7); g.fillStyle = '#ffcc00'; g.fill(); g.lineWidth = 2 * r; g.strokeStyle = '#16233b'; g.stroke(); });
       if (hold >= 0) { const R = 52 * r, p = P[hold], x = p[0] < V.width / 2 ? V.width - R - 8 : R + 8, y = R + 8, z = 34 * r / k; g.save(); g.beginPath(); g.arc(x, y, R, 0, 7); g.fillStyle = '#000'; g.fill(); g.clip(); g.drawImage(c, Q[hold][0] - z, Q[hold][1] - z, 2 * z, 2 * z, x - R, y - R, 2 * R, 2 * R); g.strokeStyle = '#ffcc00'; g.lineWidth = r; g.beginPath(); g.moveTo(x - R, y); g.lineTo(x + R, y); g.moveTo(x, y - R); g.lineTo(x, y + R); g.stroke(); g.restore(); } };
     const at = e => { const b = V.getBoundingClientRect(); return [(e.clientX - b.left) / b.width * c.width, (e.clientY - b.top) / b.height * c.height]; };
-    V.onpointerdown = e => { const p = at(e); let m = 1e9; Q.forEach((q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; hold = i; } }); if (m > c.width * .2) { hold = -1; return; } V.setPointerCapture(e.pointerId); draw(); };
-    V.onpointermove = e => { if (hold < 0) return; const p = at(e); Q[hold] = [Math.max(0, Math.min(c.width - 1, p[0])), Math.max(0, Math.min(c.height - 1, p[1]))]; draw(); }; V.onpointerup = V.onpointercancel = () => { hold = -1; draw(); };
-    const step = n => { $('s1').hidden = n !== 1; $('s2').hidden = n !== 2; if (n === 1) draw(); };
+    // The corner keeps its distance from your finger, and the small roll as the finger lifts is ignored.
+    let pid = null, off = [0, 0], trail = [];
+    V.onpointerdown = e => { if (hold >= 0) return; const p = at(e); let m = 1e9, n = -1; Q.forEach((q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; n = i; } }); if (m > c.width * .2) return; hold = n; pid = e.pointerId; off = [Q[n][0] - p[0], Q[n][1] - p[1]]; trail = [[e.timeStamp, [...Q[n]]]]; V.setPointerCapture(pid); e.preventDefault(); draw(); };
+    V.onpointermove = e => { if (hold < 0 || e.pointerId !== pid) return; const p = at(e); Q[hold] = [Math.max(0, Math.min(c.width - 1, p[0] + off[0])), Math.max(0, Math.min(c.height - 1, p[1] + off[1]))]; trail.push([e.timeStamp, [...Q[hold]]]); while (trail.length > 2 && e.timeStamp - trail[1][0] > 140) trail.shift(); draw(); };
+    V.onpointerup = V.onpointercancel = e => { if (hold < 0 || e.pointerId !== pid) return; const was = trail.filter(t => e.timeStamp - t[0] >= 110).pop(), k2 = c.width / V.getBoundingClientRect().width; if (was && Math.hypot(was[1][0] - Q[hold][0], was[1][1] - Q[hold][1]) < 16 * k2) Q[hold] = was[1]; hold = -1; pid = null; draw(); };
+    const step = n => { $('st').textContent = n === 1 ? 'Line it up' : 'Check it'; D.querySelectorAll('details').forEach(d => d.open = false); D.scrollTop = 0; $('s1').hidden = n !== 1; $('s2').hidden = n !== 2; if (n === 1) draw(); };
     const show = async () => { const im = cl ? Scan.clean(flat, shape) : flat, o = canvas(im.width, im.height), x = o.getContext('2d'); x.putImageData(new ImageData(im.data, im.width, im.height), 0, 0);
       if (shape === 'card') { const f = canvas(o.width, o.height), y = f.getContext('2d'), r = Math.max(o.width, o.height) * .037; y.fillStyle = '#fff'; y.fillRect(0, 0, f.width, f.height); y.beginPath(); y.roundRect(1, 1, f.width - 2, f.height - 2, r); y.save(); y.clip(); y.drawImage(o, 0, 0); y.restore(); y.strokeStyle = '#b9c0cc'; y.lineWidth = 2; y.stroke(); x.drawImage(f, 0, 0); }
-      blobOut = await new Promise(r => o.toBlob(r, 'image/jpeg', .88)); $('pv').src = URL.createObjectURL(blobOut); $('sc').textContent = 'Clean up: ' + (cl ? 'on' : 'off'); $('sc').setAttribute('aria-pressed', cl); $('sk').textContent = shape === 'card' ? 'It\'s a page, not a card' : 'It\'s a card, not a page'; };
-    const run = async () => { const G = Scan.guess(Q), [W, H] = Scan.size(shape, G.wide); $('sg').disabled = true; $('sg').textContent = 'Working…'; await new Promise(r => setTimeout(r, 30)); flat = Scan.warp(data(c), Q, W, H); $('sg').disabled = false; $('sg').textContent = 'Straighten it'; const w = G.px < (shape === 'card' ? 850 : 1300) ? 'This photo is a bit small, so the writing may be hard to read. Get closer if you can.' : Scan.sharp(flat) < 90 ? 'This looks a bit blurry. Check you can read the numbers, or take it again.' : ''; $('sq').textContent = w; $('sq').hidden = !w; await show(); step(2); };
+      blobOut = await new Promise(r => o.toBlob(r, 'image/jpeg', .88)); $('pv').src = URL.createObjectURL(blobOut); await $('pv').decode().catch(() => { }); $('sc').textContent = 'Clean up: ' + (cl ? 'on' : 'off'); $('sc').setAttribute('aria-pressed', cl); $('sk').textContent = shape === 'card' ? 'It\'s a page, not a card' : 'It\'s a card, not a page'; };
+    const run = async () => { const G = Scan.guess(Q), [W, H] = Scan.size(shape, G.wide); $('sg').disabled = true; $('sg').textContent = 'Straightening it…'; await new Promise(r => setTimeout(r, 30)); flat = Scan.warp(data(c), Q, W, H); $('sg').disabled = false; $('sg').textContent = 'Yes, that\'s lined up'; const w = G.px < (shape === 'card' ? 850 : 1300) ? live ? 'Check you can read the small print. If you can\'t, use your normal camera, then Choose a photo.' : 'This photo is a bit small, so the writing may be hard to read. Get closer if you can.' : Scan.sharp(flat) < 90 ? 'This looks a bit blurry. Check you can read the numbers, or take it again.' : ''; $('sq').textContent = w; $('sq').hidden = !w; await show(); step(2); };
     $('sg').onclick = run; $('sb').onclick = () => step(1); $('su').onclick = () => end({ blob: blobOut, shape }); $('sx').onclick = () => end(null); D.oncancel = e => { e.preventDefault(); end(null); };
     $('sc').onclick = () => { cl = !cl; show(); }; $('st2').onclick = () => { flat = Scan.turn(flat); show(); }; $('sk').onclick = () => { shape = shape === 'card' ? 'page' : 'card'; run(); };
     $('sr').onclick = () => { const o = canvas(c.height, c.width), x = o.getContext('2d'); x.translate(o.width, 0); x.rotate(Math.PI / 2); x.drawImage(c, 0, 0); Q = Q.map(p => [c.height - p[1], p[0]]); Q = [Q[3], Q[0], Q[1], Q[2]]; c = o; draw(); };
     $('sf').onclick = () => { Q = [[0, 0], [c.width - 1, 0], [c.width - 1, c.height - 1], [0, c.height - 1]]; shape = 'page'; const L = Math.max(c.width, c.height), z = Math.min(1, 2200 / L), o = px(c, L * z); flat = data(o); $('sq').hidden = true; show().then(() => step(2)); };
-    D.showModal(); find();
+    D.showModal(); $('st').focus({ preventScroll: true }); $('s1').hidden = $('s2').hidden = true; $('st').textContent = 'Straightening it…'; find();
   });
 }
 
@@ -233,11 +274,11 @@ const b64 = b => new Promise(y => { const r = new FileReader; r.onload = () => y
 async function backup() { const F = {}; for (const t of S.tickets) for (const f of t.files) F[f.id] = await b64(await getBlob(f.id)); const e = await give({ name: `Tradie Wallet backup ${iso(new Date())}.json`, blob: new Blob([JSON.stringify({ app: 'tradie-wallet', version: 2, state: S, files: F })], { type: 'application/json' }) }); if (!e) { S.backup = Date.now(); await save(); home(); } return e || 'Backup saved.'; }
 const fromUrl = u => { const [h, d] = u.split(','), s = atob(d), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return new Blob([b], { type: (h.match(/data:([^;,]+)/) || [])[1] || '' }); };
 const D8 = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) ? v : '', str = (v, n = 60) => typeof v === 'string' ? v.slice(0, n) : '';
-async function oldTickets(l) { const out = []; for (const c of l) { if (!c || !str(c.name)) continue; const t = { id: uid(), type: guessType(c.name), name: str(c.name), num: '', issuer: str(c.issuer), issue: D8(c.issueDate), expiry: D8(c.expiryDate), files: [] }; if (c.file && /^data:(image|application\/pdf)/.test(c.file.data || '')) { const b = fromUrl(c.file.data), pdf = c.file.kind === 'pdf'; t.files.push({ id: await putFile(b, str(c.file.name, 120)), kind: pdf ? 'pdf' : 'image', name: str(c.file.name, 120), shape: 'page', raw: !pdf, locked: pdf && !!await locked(await b.arrayBuffer()) }); } out.push(t); } return out; }
+async function oldTickets(l) { const out = []; for (const c of l) { if (!c || !str(c.name)) continue; const t = { id: uid(), type: guessType(c.name), name: str(c.name, 100), num: '', issuer: str(c.issuer), issue: D8(c.issueDate), expiry: D8(c.expiryDate), files: [] }; if (c.file && /^data:(image|application\/pdf)/.test(c.file.data || '')) { const b = fromUrl(c.file.data), pdf = c.file.kind === 'pdf'; t.files.push({ id: await putFile(b, str(c.file.name, 120)), kind: pdf ? 'pdf' : 'image', name: str(c.file.name, 120), shape: 'page', raw: !pdf, locked: pdf && !!await locked(await b.arrayBuffer()) }); } out.push(t); } return out; }
 async function restore(f) { let j; try { j = JSON.parse(await f.text()); } catch { return 'That isn\'t a Tradie Wallet backup.'; }
   if (j && Array.isArray(j.credentials)) { const o = await oldTickets(j.credentials); S.tickets.push(...o); S.sample = false; await save(); home(); return `Added ${o.length} tickets from your old wallet.`; }
   if (!j || j.version !== 2 || !j.state || !Array.isArray(j.state.tickets)) return 'That isn\'t a Tradie Wallet backup.'; let n = 0; if (S.sample) await clearSample();
-  for (const t of j.state.tickets) { if (S.tickets.some(x => x.id === t.id)) continue; const fl = []; for (const x of Array.isArray(t.files) ? t.files : []) { const u = (j.files || {})[x.id]; if (/^data:(image\/|application\/pdf)/.test(u || '')) fl.push({ id: await putFile(fromUrl(u), str(x.name, 120)), kind: x.kind === 'pdf' ? 'pdf' : 'image', name: str(x.name, 120), shape: x.shape === 'page' ? 'page' : 'card', raw: !!x.raw, locked: !!x.locked }); } S.tickets.push({ id: uid(), type: TY[t.type] ? t.type : 'other', name: str(t.name) || 'Ticket', num: str(t.num), issuer: str(t.issuer), issue: D8(t.issue), expiry: D8(t.expiry), files: fl }); n++; }
+  for (const t of j.state.tickets) { if (S.tickets.some(x => x.id === t.id)) continue; const fl = []; for (const x of Array.isArray(t.files) ? t.files : []) { const u = (j.files || {})[x.id]; if (/^data:(image\/|application\/pdf)/.test(u || '')) { const b = fromUrl(u), pdf = x.kind === 'pdf'; fl.push({ id: await putFile(b, str(x.name, 120)), kind: pdf ? 'pdf' : 'image', name: str(x.name, 120), shape: x.shape === 'page' ? 'page' : 'card', raw: !!x.raw, locked: pdf && !!await locked(await b.arrayBuffer()) }); } } S.tickets.push({ id: uid(), type: TY[t.type] ? t.type : 'other', name: str(t.name, 100) || 'Ticket', num: str(t.num), issuer: str(t.issuer), issue: D8(t.issue), expiry: D8(t.expiry), files: fl }); n++; }
   for (const k of ['name', 'phone', 'email', 'role']) S.me[k] ||= str((j.state.me || {})[k], 80); await save(); home(); return `Loaded ${n} ticket${n === 1 ? '' : 's'}.`; }
 async function ics() { const e = [], q = s => ansi(s).replace(/([,;\\])/g, '\\$1'), d8 = d => iso(d).replace(/-/g, ''), st = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
   for (const t of S.tickets) { const l = left(t); if (l === null || l < 0) continue; const X = day(t.expiry), ev = (d, s, k) => { const n = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1); e.push('BEGIN:VEVENT', `UID:${t.id}-${k}@tradie-wallet`, `DTSTAMP:${st}`, `DTSTART;VALUE=DATE:${d8(d)}`, `DTEND;VALUE=DATE:${d8(n)}`, `SUMMARY:${q(s)}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Ticket reminder', 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT'); }; if (l > 60) ev(new Date(X.getFullYear(), X.getMonth(), X.getDate() - 60), `Book your ${t.name} refresher (expires ${nice(t.expiry)})`, 'a'); ev(X, `${t.name} expires today`, 'b'); }
@@ -252,11 +293,11 @@ async function clearSample() { for (const t of S.tickets) for (const f of t.file
 
 /* wiring */
 $('body').addEventListener('click', e => { const b = e.target.closest('button'); if (b && onBody) onBody(b); });
-const leave = async () => { for (const id of fresh) if (!S.tickets.some(t => t.files.some(f => f.id === id))) await rm(id); fresh = []; close(); };
+const leave = async () => { if (dirty && dirty() && !$('dx').dataset.sure) { $('dx').dataset.sure = 1; $('dx').textContent = 'Close without saving?'; setTimeout(() => { delete $('dx').dataset.sure; if (dirty) $('dx').textContent = 'Close'; }, 4000); return; } delete $('dx').dataset.sure; for (const id of fresh) if (!S.tickets.some(t => t.files.some(f => f.id === id))) await rm(id); fresh = []; close(); };
 $('dx').onclick = leave; $('dlg').oncancel = e => { e.preventDefault(); leave(); };
 $('bSet').onclick = setup; $('bAdd').onclick = async () => { if (S.sample) { await clearSample(); await home(); } edit(); }; $('bBulk').onclick = $('bFind').onclick = async () => { if (S.sample) { await clearSample(); await home(); } bulk(); }; $('bPack').onclick = pack; $('bEx').onclick = samples; $('q').oninput = home;
 $('filt').onclick = e => { const b = e.target.closest('button'); if (!b) return; filter = b.dataset.f; document.querySelectorAll('#filt button').forEach(x => x.setAttribute('aria-pressed', x === b)); home(); };
-$('list').onclick = e => { const b = e.target.closest('button'); if (b) edit(S.tickets.find(t => t.id === b.dataset.id)); };
+$('list').onclick = e => { const b = e.target.closest('button'); if (b) view(S.tickets.find(t => t.id === b.dataset.id)); };
 $('tip').onclick = async e => { const a = e.target.dataset.act; if (a === 'clear') { await clearSample(); home(); } if (a === 'me') setup(); if (a === 'backup') { const m = await backup(); if (m !== 'Backup saved.') $('tip').textContent = m; } };
 (async () => {
   try { S = { ...S, ...(await get('state') || {}) }; } catch { $('tip').hidden = false; $('tip').textContent = 'This browser won\'t let the wallet save anything. Private browsing does this. Open it in a normal window.'; }
